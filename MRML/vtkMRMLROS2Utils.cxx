@@ -6,9 +6,56 @@
 #include <rclcpp/rclcpp.hpp>
 
 #include <signal.h>
-#if defined(__APPLE__)
+#include <filesystem>
+#if defined(_WIN32)
+#include <windows.h>
+#else
 #include <dlfcn.h>
 #endif
+
+
+namespace {
+std::string DetectRelocatableAmentPrefix(void)
+{
+  std::string libPath;
+#if defined(_WIN32)
+  HMODULE hModule = nullptr;
+  if (GetModuleHandleExA(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCSTR>(&DetectRelocatableAmentPrefix),
+        &hModule)) {
+    char buf[MAX_PATH];
+    DWORD len = GetModuleFileNameA(hModule, buf, MAX_PATH);
+    if (len > 0 && len < MAX_PATH) {
+      libPath.assign(buf, len);
+    }
+  }
+#else
+  Dl_info info;
+  if (dladdr(reinterpret_cast<const void*>(&DetectRelocatableAmentPrefix), &info) && info.dli_fname) {
+    libPath = info.dli_fname;
+  }
+#endif
+  if (libPath.empty()) {
+    return std::string();
+  }
+  std::error_code ec;
+  std::filesystem::path dir = std::filesystem::path(libPath).parent_path();
+  // Walk up a few levels looking for <prefix>/share/ament_index (e.g. from
+  // <ext>/lib/Slicer-X.Y/qt-loadable-modules/libvtkSlicerROS2ModuleMRML.*)
+  for (int i = 0; i < 5 && !dir.empty(); ++i) {
+    if (std::filesystem::is_directory(dir / "share" / "ament_index", ec)) {
+      return dir.string();
+    }
+    std::filesystem::path parent = dir.parent_path();
+    if (parent == dir) {
+      break;
+    }
+    dir = parent;
+  }
+  return std::string();
+}
+} // namespace
 
 
 void vtkMRMLROS2SignalHandler(int)
@@ -24,16 +71,25 @@ bool vtkMRMLROS2::ROSInit(void)
     return true;
   }
 
-#ifdef ROS2_INSTALL_PREFIX
   const char * amentPrefix = std::getenv("AMENT_PREFIX_PATH");
   if (!amentPrefix || strlen(amentPrefix) == 0) {
+    std::string detectedPrefix = DetectRelocatableAmentPrefix();
+#ifdef ROS2_INSTALL_PREFIX
+    if (detectedPrefix.empty()) {
+      std::error_code ec;
+      if (std::filesystem::is_directory(ROS2_INSTALL_PREFIX, ec)) {
+        detectedPrefix = ROS2_INSTALL_PREFIX;
+      }
+    }
+#endif
+    if (!detectedPrefix.empty()) {
 #ifdef _WIN32
-    _putenv_s("AMENT_PREFIX_PATH", ROS2_INSTALL_PREFIX);
+      _putenv_s("AMENT_PREFIX_PATH", detectedPrefix.c_str());
 #else
-    setenv("AMENT_PREFIX_PATH", ROS2_INSTALL_PREFIX, 1);
+      setenv("AMENT_PREFIX_PATH", detectedPrefix.c_str(), 1);
 #endif
+    }
   }
-#endif
 
   try {
 #if defined(__APPLE__)

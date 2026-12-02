@@ -13,34 +13,53 @@ if(POLICY CMP0074)
   cmake_policy(SET CMP0074 NEW)
 endif()
 
-# Before Slicer does anything, let's find the default Python
-find_package (Python3 COMPONENTS Interpreter)
-if (Python3_Interpreter_FOUND)
-  if (DEFINED ROS_Python3_EXECUTABLE)
-    # Use existing cached ROS_Python3_EXECUTABLE
-  else ()
-    set (ROS_Python3_EXECUTABLE ${Python3_EXECUTABLE} CACHE INTERNAL "Python interpreter for ROS 2")
+# Detect when included as a subdirectory of a 3D Slicer SuperBuild extension
+set(_default_build_slicer_extension OFF)
+if(DEFINED EXTENSION_NAME AND NOT CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+  set(_default_build_slicer_extension ON)
+endif()
+option(SlicerROS2_BUILD_SLICER_EXTENSION
+  "Build as a module inside a 3D Slicer Extension (skip standalone Slicer/colcon setup)"
+  ${_default_build_slicer_extension})
+
+if(NOT SlicerROS2_BUILD_SLICER_EXTENSION)
+  # Before Slicer does anything, let's find the default Python
+  find_package (Python3 COMPONENTS Interpreter)
+  if (Python3_Interpreter_FOUND)
+    if (DEFINED ROS_Python3_EXECUTABLE)
+      # Use existing cached ROS_Python3_EXECUTABLE
+    else ()
+      set (ROS_Python3_EXECUTABLE ${Python3_EXECUTABLE} CACHE INTERNAL "Python interpreter for ROS 2")
+    endif ()
   endif ()
-endif ()
 
-# unset settings so we can go back and forth between Slicer vs ROS2 preferences
-undefine_python ()
-unset (CMAKE_INSTALL_PREFIX)
+  # unset settings so we can go back and forth between Slicer vs ROS2 preferences
+  undefine_python ()
+  unset (CMAKE_INSTALL_PREFIX)
 
-# SlicerConfig.cmake does god knows what to the build tree but it
-# needs to be the first thing we do
-find_package(Slicer REQUIRED COMPONENTS ConfigurePrerequisites)
-cmake_minimum_required(VERSION 3.5)
-project(slicer_ros2_module)
+  # SlicerConfig.cmake does god knows what to the build tree but it
+  # needs to be the first thing we do
+  find_package(Slicer REQUIRED COMPONENTS ConfigurePrerequisites)
+  cmake_minimum_required(VERSION 3.5)
+  project(slicer_ros2_module)
 
-# Use mold linker if available
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  find_program(MOLD_EXECUTABLE NAMES mold)
-  if(MOLD_EXECUTABLE)
-    message(STATUS "Found mold: ${MOLD_EXECUTABLE}, using as linker.")
-    add_link_options("-fuse-ld=mold")
-  else()
-    message(WARNING "mold linker not found. It is highly recommended to install mold for significantly faster linking (e.g., 'sudo apt install mold').")
+  # Use mold linker if available
+  if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    find_program(MOLD_EXECUTABLE NAMES mold)
+    if(MOLD_EXECUTABLE)
+      message(STATUS "Found mold: ${MOLD_EXECUTABLE}, using as linker.")
+      add_link_options("-fuse-ld=mold")
+    else()
+      message(WARNING "mold linker not found. It is highly recommended to install mold for significantly faster linking (e.g., 'sudo apt install mold').")
+    endif()
+  endif()
+else()
+  if(NOT DEFINED ROS_Python3_EXECUTABLE)
+    if(DEFINED Python3_EXECUTABLE AND EXISTS "${Python3_EXECUTABLE}")
+      set(ROS_Python3_EXECUTABLE "${Python3_EXECUTABLE}" CACHE INTERNAL "Python interpreter for ROS 2")
+    elseif(DEFINED PYTHON_EXECUTABLE AND EXISTS "${PYTHON_EXECUTABLE}")
+      set(ROS_Python3_EXECUTABLE "${PYTHON_EXECUTABLE}" CACHE INTERNAL "Python interpreter for ROS 2")
+    endif()
   endif()
 endif()
 
@@ -213,38 +232,40 @@ set(MODULE_TITLE "Slicer ROS")
 
 string(TOUPPER ${MODULE_NAME} MODULE_NAME_UPPER)
 
-# Now, we really find Slicer package but we need to make sure we unset
-# PYTHON_EXECUTABLE (likely set by ROS 2) so Slicer doesn't complain
-# (note that most Ubuntu and ROS 2 python packages will not be usable in
-# Slicer)
-undefine_python ()
+if(NOT SlicerROS2_BUILD_SLICER_EXTENSION)
+  # Now, we really find Slicer package but we need to make sure we unset
+  # PYTHON_EXECUTABLE (likely set by ROS 2) so Slicer doesn't complain
+  # (note that most Ubuntu and ROS 2 python packages will not be usable in
+  # Slicer)
+  undefine_python ()
 
-# Unset CURL variables set by ROS2 packages that conflict with Slicer's bundled CURL
-unset(CURL_INCLUDE_DIR CACHE)
-unset(CURL_LIBRARY CACHE)
-unset(CURL_INCLUDE_DIR)
-unset(CURL_LIBRARY)
+  # Unset CURL variables set by ROS2 packages that conflict with Slicer's bundled CURL
+  unset(CURL_INCLUDE_DIR CACHE)
+  unset(CURL_LIBRARY CACHE)
+  unset(CURL_INCLUDE_DIR)
+  unset(CURL_LIBRARY)
 
-find_package(Slicer REQUIRED)
-include(${Slicer_USE_FILE})
+  find_package(Slicer REQUIRED)
+  include(${Slicer_USE_FILE})
 
-# Define paths for third-party extensions relative to CMAKE_INSTALL_PREFIX.
-set(SlicerROS2_EXTENSIONS_INSTALL_DIR "extensions")
-set(SlicerROS2_EXTENSIONS_CONFIG_DIR "${SlicerROS2_EXTENSIONS_INSTALL_DIR}/config")
+  # Define paths for third-party extensions relative to CMAKE_INSTALL_PREFIX.
+  set(SlicerROS2_EXTENSIONS_INSTALL_DIR "extensions")
+  set(SlicerROS2_EXTENSIONS_CONFIG_DIR "${SlicerROS2_EXTENSIONS_INSTALL_DIR}/config")
 
-# Slicer sets default output directories to its own build tree.
-# We override them here to keep all build artifacts within our colcon build folder.
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
-set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/lib)
-set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/lib)
+  # Slicer sets default output directories to its own build tree.
+  # We override them here to keep all build artifacts within our colcon build folder.
+  set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/bin)
+  set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/lib)
+  set(CMAKE_ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/lib)
 
-set(Slicer_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
-set(Slicer_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_LIBRARY_OUTPUT_DIRECTORY})
-set(Slicer_QTLOADABLEMODULES_BIN_DIR "bin")
-set(Slicer_QTLOADABLEMODULES_LIB_DIR "lib")
-set(Slicer_QTSCRIPTEDMODULES_BIN_DIR "bin")
-set(Slicer_QTSCRIPTEDMODULES_LIB_DIR "lib")
-set(Slicer_VTK_WRAP_HIERARCHY_DIR ${CMAKE_CURRENT_BINARY_DIR})
+  set(Slicer_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY})
+  set(Slicer_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_LIBRARY_OUTPUT_DIRECTORY})
+  set(Slicer_QTLOADABLEMODULES_BIN_DIR "bin")
+  set(Slicer_QTLOADABLEMODULES_LIB_DIR "lib")
+  set(Slicer_QTSCRIPTEDMODULES_BIN_DIR "bin")
+  set(Slicer_QTSCRIPTEDMODULES_LIB_DIR "lib")
+  set(Slicer_VTK_WRAP_HIERARCHY_DIR ${CMAKE_CURRENT_BINARY_DIR})
+endif()
 
 # Set after including Slicer to avoid errors during CMake step.  This
 # is for ROS Galactic, Foxy uses CXX 14...
@@ -318,6 +339,14 @@ endif()
 
 if (SlicerROS2_ENABLE_MOVEIT)
   add_subdirectory(ROS2MotionControl)
+endif()
+
+if(SlicerROS2_BUILD_SLICER_EXTENSION)
+  install(DIRECTORY examples/
+    DESTINATION ${Slicer_INSTALL_THIRDPARTY_SHARE_DIR}/examples
+    COMPONENT RuntimeLibraries
+    FILES_MATCHING PATTERN "*.py")
+  return()
 endif()
 
 # Not sure how stable this code is.  Basically the CMake code for
