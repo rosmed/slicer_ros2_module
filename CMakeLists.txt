@@ -93,6 +93,7 @@ set (
   ament_cmake
   ament_index_cpp
   rclcpp
+  rclcpp_action
   kdl_parser
   urdf
   tf2
@@ -184,7 +185,7 @@ if (ASSIMP_DIR)
 endif()
 
 option(SlicerROS2_ENABLE_TURTLESIM "Build TurtleSim demo support" ${_default_turtlesim})
-option(SlicerROS2_ENABLE_MOVEIT "Build with full MoveIt C++ planning libraries (moveit_core, moveit_ros_planning)" ${_default_moveit})
+option(SlicerROS2_LINK_MOVEIT "Link directly against MoveIt C++ libraries (moveit_core, moveit_ros_planning, moveit_ros_planning_interface); when OFF, MoveIt is accessed over ROS 2 services/actions" ${_default_moveit})
 
 if (NOT SlicerROS2_ENABLE_TURTLESIM)
   list(REMOVE_ITEM SlicerROS2_ROS_DEPENDENCIES
@@ -192,7 +193,7 @@ if (NOT SlicerROS2_ENABLE_TURTLESIM)
   )
 endif()
 
-if (NOT SlicerROS2_ENABLE_MOVEIT)
+if (NOT SlicerROS2_LINK_MOVEIT)
   list(REMOVE_ITEM SlicerROS2_ROS_DEPENDENCIES
     moveit_ros_planning
     moveit_core
@@ -337,9 +338,7 @@ if(BUILD_TESTING)
   add_subdirectory(Testing)
 endif()
 
-if (SlicerROS2_ENABLE_MOVEIT)
-  add_subdirectory(ROS2MotionControl)
-endif()
+add_subdirectory(ROS2MotionControl)
 
 if(SlicerROS2_BUILD_SLICER_EXTENSION)
   install(DIRECTORY examples/

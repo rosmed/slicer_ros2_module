@@ -2,6 +2,7 @@
 
 #include <vtkMRMLROS2NodeNode.h>
 #include <vtkMRMLROS2NodeInternals.h>
+#include <vtkMRMLROS2RobotNode.h>
 
 #include <vtkMoveitMsgsRobotTrajectory.h>
 #include <vtkROS2ToSlicer.h>
@@ -14,13 +15,19 @@
 
 #include <vtkSlicerROS2Config.h>
 
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
 #include <moveit/move_group_interface/move_group_interface.hpp>
+#else
+#include <rclcpp_action/rclcpp_action.hpp>
+#include <moveit_msgs/action/execute_trajectory.hpp>
+#include <moveit_msgs/action/move_group.hpp>
+#include <moveit_msgs/msg/move_it_error_codes.hpp>
 #endif
 #include <moveit_msgs/msg/robot_trajectory.hpp>
 #include <moveit_msgs/srv/get_cartesian_path.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <future>
 #include <sstream>
@@ -96,7 +103,7 @@ vtkMoveitMsgsRobotTrajectory* vtkMRMLROS2MotionControlNode::PlanMoveItTrajectory
 {
   vtkMoveitMsgsRobotTrajectory* traj = vtkMoveitMsgsRobotTrajectory::New();
 
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
   auto node = GetROSNodePointer();
   if (!node) { return traj; }
 
@@ -141,12 +148,120 @@ vtkMoveitMsgsRobotTrajectory* vtkMRMLROS2MotionControlNode::PlanMoveItTrajectory
 
   return traj;
 #else
-  (void)groupName;
-  (void)goalJointValues;
-  (void)velocityScaling;
-  (void)accelerationScaling;
-  (void)planningTimeSec;
-  vtkErrorMacro(<< "PlanMoveItTrajectory: SlicerROS2 was built without MoveIt C++ support (SlicerROS2_ENABLE_MOVEIT is OFF).");
+  auto * robotRef = vtkMRMLROS2RobotNode::SafeDownCast(GetNodeReference("robot"));
+  if (!robotRef) {
+    vtkErrorMacro(<< "PlanMoveItTrajectory: \"robot\" reference is not set; "
+                  << "call SetRobotNodeID() or use PlanMoveItTrajectoryWithJointNames().");
+    return traj;
+  }
+  const auto jointNames = robotRef->GetJoints();
+  traj->Delete();
+  return PlanMoveItTrajectoryWithJointNames(
+      groupName, jointNames, goalJointValues,
+      velocityScaling, accelerationScaling, planningTimeSec);
+#endif
+}
+
+vtkMoveitMsgsRobotTrajectory* vtkMRMLROS2MotionControlNode::PlanMoveItTrajectoryWithJointNames(
+    const std::string & groupName,
+    const std::vector<std::string> & jointNames,
+    const std::vector<double> & goalJointValues,
+    double velocityScaling,
+    double accelerationScaling,
+    double planningTimeSec)
+{
+#if SlicerROS2_LINK_MOVEIT
+  (void)jointNames;
+  return PlanMoveItTrajectory(groupName, goalJointValues,
+                              velocityScaling, accelerationScaling, planningTimeSec);
+#else
+  vtkMoveitMsgsRobotTrajectory* traj = vtkMoveitMsgsRobotTrajectory::New();
+  auto node = GetROSNodePointer();
+  if (!node) { return traj; }
+
+  if (groupName.empty()) {
+    vtkErrorMacro(<< "PlanMoveItTrajectory: groupName is empty");
+    return traj;
+  }
+  if (jointNames.empty() || jointNames.size() != goalJointValues.size()) {
+    vtkErrorMacro(<< "PlanMoveItTrajectory: expected " << jointNames.size()
+                  << " joint values for group '" << groupName
+                  << "' but got " << goalJointValues.size());
+    return traj;
+  }
+
+  using MoveGroupAction = moveit_msgs::action::MoveGroup;
+  auto client = rclcpp_action::create_client<MoveGroupAction>(node, "move_action");
+  const double planSec = planningTimeSec > 0.0 ? planningTimeSec : 5.0;
+  const auto waitTimeout = std::chrono::duration<double>(std::min(planSec, 5.0));
+  if (!client->wait_for_action_server(waitTimeout)) {
+    vtkErrorMacro(<< "PlanMoveItTrajectory: /move_action server is not available");
+    return traj;
+  }
+
+  MoveGroupAction::Goal goal;
+  goal.request.group_name = groupName;
+  goal.request.num_planning_attempts = 1;
+  goal.request.allowed_planning_time = planSec;
+  goal.request.max_velocity_scaling_factor = std::clamp(velocityScaling, 0.0, 1.0);
+  goal.request.max_acceleration_scaling_factor = std::clamp(accelerationScaling, 0.0, 1.0);
+  goal.request.start_state.is_diff = true;
+
+  moveit_msgs::msg::Constraints goalConstraints;
+  goalConstraints.joint_constraints.reserve(jointNames.size());
+  for (size_t i = 0; i < jointNames.size(); ++i) {
+    moveit_msgs::msg::JointConstraint jc;
+    jc.joint_name = jointNames[i];
+    jc.position = goalJointValues[i];
+    jc.tolerance_above = 1e-4;
+    jc.tolerance_below = 1e-4;
+    jc.weight = 1.0;
+    goalConstraints.joint_constraints.push_back(jc);
+  }
+  goal.request.goal_constraints.push_back(goalConstraints);
+  goal.planning_options.plan_only = true;
+  goal.planning_options.planning_scene_diff.is_diff = true;
+  goal.planning_options.planning_scene_diff.robot_state.is_diff = true;
+
+  auto goalFuture = client->async_send_goal(goal);
+  const auto deadline = std::chrono::steady_clock::now() +
+    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<double>(planSec + 5.0));
+  while (goalFuture.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+    rclcpp::spin_some(node);
+    if (std::chrono::steady_clock::now() > deadline) {
+      vtkErrorMacro(<< "PlanMoveItTrajectory: timed out waiting for /move_action goal acceptance");
+      return traj;
+    }
+  }
+
+  auto goalHandle = goalFuture.get();
+  if (!goalHandle) {
+    vtkErrorMacro(<< "PlanMoveItTrajectory: /move_action goal was rejected");
+    return traj;
+  }
+
+  auto resultFuture = client->async_get_result(goalHandle);
+  while (resultFuture.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+    rclcpp::spin_some(node);
+    if (std::chrono::steady_clock::now() > deadline) {
+      vtkErrorMacro(<< "PlanMoveItTrajectory: timed out waiting for /move_action result");
+      return traj;
+    }
+  }
+
+  auto wrappedResult = resultFuture.get();
+  if (wrappedResult.code == rclcpp_action::ResultCode::SUCCEEDED &&
+      wrappedResult.result &&
+      wrappedResult.result->error_code.val == moveit_msgs::msg::MoveItErrorCodes::SUCCESS) {
+    mInternals->CachedTrajectory = wrappedResult.result->planned_trajectory;
+    vtkROS2ToSlicer(wrappedResult.result->planned_trajectory,
+                    vtkSmartPointer<vtkMoveitMsgsRobotTrajectory>(traj));
+  } else {
+    int32_t errVal = wrappedResult.result ? wrappedResult.result->error_code.val : -1;
+    vtkErrorMacro(<< "PlanMoveItTrajectory: planning failed for group '" << groupName
+                  << "' with MoveItErrorCode=" << errVal);
+  }
   return traj;
 #endif
 }
@@ -300,7 +415,7 @@ bool vtkMRMLROS2MotionControlNode::ExecuteMoveItTrajectory(
   auto node = GetROSNodePointer();
   if (!node) { return false; }
 
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
   if (groupName.empty()) {
     vtkErrorMacro(<< "ExecuteMoveItTrajectory: groupName is empty");
     return false;
@@ -338,9 +453,67 @@ bool vtkMRMLROS2MotionControlNode::ExecuteMoveItTrajectory(
   }
 #else
   (void)groupName;
-  (void)trajectory;
-  vtkErrorMacro(<< "ExecuteMoveItTrajectory: SlicerROS2 was built without MoveIt C++ support (SlicerROS2_ENABLE_MOVEIT is OFF).");
-  return false;
+  if (!trajectory) {
+    vtkErrorMacro(<< "ExecuteMoveItTrajectory: trajectory is null");
+    return false;
+  }
+  try {
+    moveit_msgs::msg::RobotTrajectory ros_traj;
+    vtkSlicerToROS2(trajectory, ros_traj, node);
+    if (ros_traj.joint_trajectory.points.empty()) {
+      vtkErrorMacro(<< "ExecuteMoveItTrajectory: trajectory is empty");
+      return false;
+    }
+
+    using ExecAction = moveit_msgs::action::ExecuteTrajectory;
+    auto client = rclcpp_action::create_client<ExecAction>(node, "execute_trajectory");
+    if (!client->wait_for_action_server(std::chrono::seconds(5))) {
+      vtkErrorMacro(<< "ExecuteMoveItTrajectory: /execute_trajectory server is not available");
+      return false;
+    }
+
+    ExecAction::Goal goal;
+    goal.trajectory = ros_traj;
+    auto goalFuture = client->async_send_goal(goal);
+    const auto acceptDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (goalFuture.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+      rclcpp::spin_some(node);
+      if (std::chrono::steady_clock::now() > acceptDeadline) {
+        vtkErrorMacro(<< "ExecuteMoveItTrajectory: timed out waiting for goal acceptance");
+        return false;
+      }
+    }
+
+    auto goalHandle = goalFuture.get();
+    if (!goalHandle) {
+      vtkErrorMacro(<< "ExecuteMoveItTrajectory: /execute_trajectory goal was rejected");
+      return false;
+    }
+
+    auto resultFuture = client->async_get_result(goalHandle);
+    const auto execDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+    while (resultFuture.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+      rclcpp::spin_some(node);
+      if (std::chrono::steady_clock::now() > execDeadline) {
+        vtkErrorMacro(<< "ExecuteMoveItTrajectory: timed out waiting for execution result");
+        return false;
+      }
+    }
+
+    auto wrappedResult = resultFuture.get();
+    if (wrappedResult.code == rclcpp_action::ResultCode::SUCCEEDED &&
+        wrappedResult.result &&
+        wrappedResult.result->error_code.val == moveit_msgs::msg::MoveItErrorCodes::SUCCESS) {
+      return true;
+    }
+    int32_t errVal = wrappedResult.result ? wrappedResult.result->error_code.val : -1;
+    vtkErrorMacro(<< "ExecuteMoveItTrajectory: failed with MoveItErrorCode=" << errVal);
+    return false;
+  }
+  catch (const std::exception & e) {
+    vtkErrorMacro(<< "ExecuteMoveItTrajectory: exception - " << e.what());
+    return false;
+  }
 #endif
 }
 
@@ -405,7 +578,7 @@ bool vtkMRMLROS2MotionControlNode::ExecuteMoveItTrajectoryAsync(
     return false;
   }
 
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
   std::thread([node, groupName, ros_traj]() {
     try {
       moveit::planning_interface::MoveGroupInterface moveGroup(node, groupName);
@@ -422,8 +595,53 @@ bool vtkMRMLROS2MotionControlNode::ExecuteMoveItTrajectoryAsync(
   return true;
 #else
   (void)groupName;
-  (void)trajectory;
-  vtkErrorMacro(<< "ExecuteMoveItTrajectoryAsync: SlicerROS2 was built without MoveIt C++ support (SlicerROS2_ENABLE_MOVEIT is OFF).");
-  return false;
+  auto context = node->get_node_base_interface()->get_context();
+  std::thread([context, ros_traj]() {
+    try {
+      static std::atomic<uint64_t> execCounter{0};
+      const auto id = execCounter.fetch_add(1);
+      rclcpp::NodeOptions opts;
+      opts.context(context);
+      auto execNode = std::make_shared<rclcpp::Node>(
+          "slicer_ros2_exec_traj_" + std::to_string(id), opts);
+
+      using ExecAction = moveit_msgs::action::ExecuteTrajectory;
+      auto client = rclcpp_action::create_client<ExecAction>(execNode, "execute_trajectory");
+      if (!client->wait_for_action_server(std::chrono::seconds(5))) {
+        return;
+      }
+
+      ExecAction::Goal goal;
+      goal.trajectory = ros_traj;
+      auto goalFuture = client->async_send_goal(goal);
+      const auto acceptDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (goalFuture.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+        rclcpp::spin_some(execNode);
+        if (std::chrono::steady_clock::now() > acceptDeadline) {
+          return;
+        }
+      }
+
+      auto goalHandle = goalFuture.get();
+      if (!goalHandle) {
+        return;
+      }
+
+      auto resultFuture = client->async_get_result(goalHandle);
+      const auto execDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+      while (resultFuture.wait_for(std::chrono::milliseconds(10)) != std::future_status::ready) {
+        rclcpp::spin_some(execNode);
+        if (std::chrono::steady_clock::now() > execDeadline) {
+          return;
+        }
+      }
+      (void)resultFuture.get();
+    }
+    catch (const std::exception & e) {
+      (void)e;
+    }
+  }).detach();
+
+  return true;
 #endif
 }

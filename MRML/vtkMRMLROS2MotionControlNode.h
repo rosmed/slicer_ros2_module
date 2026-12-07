@@ -54,6 +54,17 @@ class VTK_SLICER_ROS2_MODULE_MRML_EXPORT vtkMRMLROS2MotionControlNode: public vt
                                                       double accelerationScaling = 0.5,
                                                       double planningTimeSec     = 5.0);
 
+  /** Plan a joint-space trajectory using MoveIt for *groupName* with explicit
+   *  *jointNames* matching *goalJointValues* (used when building without
+   *  MoveIt C++ libraries or when planning for a sub-group of the robot). */
+  vtkMoveitMsgsRobotTrajectory* PlanMoveItTrajectoryWithJointNames(
+      const std::string & groupName,
+      const std::vector<std::string> & jointNames,
+      const std::vector<double> & goalJointValues,
+      double velocityScaling     = 0.5,
+      double accelerationScaling = 0.5,
+      double planningTimeSec     = 5.0);
+
   /** Plan a Cartesian end-effector trajectory through *targetPoses* using
    *  MoveIt's /compute_cartesian_path ROS service.
    *

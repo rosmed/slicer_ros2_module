@@ -955,8 +955,6 @@ class ROS2TestsLogic(ScriptedLoadableModuleLogic):
             print("Testing PointCloud2 bridge - Done")
 
         def test_collision_object_publisher(self):
-            if hasattr(slicer.modules, 'ros2') and not slicer.modules.ros2.MoveItEnabled():
-                self.skipTest('MoveIt is not enabled in this build')
             print("\nTesting CollisionObject publisher - Starting..")
             topic = "/test_collision_object"
             # Use shorthand name "CollisionObject"

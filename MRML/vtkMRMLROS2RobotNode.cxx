@@ -41,11 +41,14 @@
 
 #include <vtkMoveitMsgsRobotTrajectory.h>
 
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
 // MoveIt kinematics and planning includes
 #include <moveit/robot_model_loader/robot_model_loader.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
 #include <moveit/planning_scene_monitor/planning_scene_monitor.hpp>
+#else
+#include <moveit_msgs/msg/move_it_error_codes.hpp>
+#include <moveit_msgs/srv/get_position_ik.hpp>
 #endif
 #include <vtkROS2ToSlicer.h>
 #include <vtkSlicerToROS2.h>
@@ -784,7 +787,7 @@ void vtkMRMLROS2RobotNode::ReadXMLAttributes(const char** atts)
 // MoveIt IK implementation
 bool vtkMRMLROS2RobotNode::SetupIKMoveIt(const std::string & groupName)
 {
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
   if (!mMRMLROS2Node) {
     vtkErrorMacro(<< "setupIK: ROS2 node not available");
     return false;
@@ -861,15 +864,22 @@ bool vtkMRMLROS2RobotNode::SetupIKMoveIt(const std::string & groupName)
     return false;
   }
 #else
-  (void)groupName;
-  vtkWarningMacro(<< "SetupIKMoveIt: SlicerROS2 was built without MoveIt support.");
-  return false;
+  if (!mMRMLROS2Node || !mMRMLROS2Node->mInternals || !mMRMLROS2Node->mInternals->mNodePointer) {
+    vtkErrorMacro(<< "SetupIKMoveIt: ROS2 node not available");
+    return false;
+  }
+  if (groupName.empty()) {
+    vtkErrorMacro(<< "SetupIKMoveIt: groupName is empty");
+    return false;
+  }
+  mInternals->IKGroupName = groupName;
+  return true;
 #endif
 }
 
 std::vector<double> vtkMRMLROS2RobotNode::ComputeMoveItIK(vtkMatrix4x4* targetPose, const std::string& tipLink, const std::vector<double>& seedJointValues, double timeout)
 {
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
   if (!targetPose) {
     vtkErrorMacro(<< "ComputeMoveItIK: target pose is null");
     return {};
@@ -958,12 +968,85 @@ std::vector<double> vtkMRMLROS2RobotNode::ComputeMoveItIK(vtkMatrix4x4* targetPo
     return {};
   }
 #else
-  (void)targetPose;
-  (void)tipLink;
-  (void)seedJointValues;
-  (void)timeout;
-  vtkWarningMacro(<< "ComputeMoveItIK: SlicerROS2 was built without MoveIt support.");
-  return {};
+  if (!targetPose) {
+    vtkErrorMacro(<< "ComputeMoveItIK: target pose is null");
+    return {};
+  }
+  if (!mMRMLROS2Node || !mMRMLROS2Node->mInternals || !mMRMLROS2Node->mInternals->mNodePointer) {
+    vtkErrorMacro(<< "ComputeMoveItIK: ROS2 node not available");
+    return {};
+  }
+  if (mInternals->IKGroupName.empty()) {
+    vtkErrorMacro(<< "ComputeMoveItIK: call SetupIKMoveIt() first");
+    return {};
+  }
+
+  auto node = mMRMLROS2Node->mInternals->mNodePointer;
+  auto client = node->create_client<moveit_msgs::srv::GetPositionIK>("/compute_ik");
+  const double waitSec = timeout > 0.0 ? std::max(timeout, 0.2) : 0.2;
+  if (!client->wait_for_service(std::chrono::duration<double>(waitSec))) {
+    return {};
+  }
+
+  auto request = std::make_shared<moveit_msgs::srv::GetPositionIK::Request>();
+  request->ik_request.group_name = mInternals->IKGroupName;
+  request->ik_request.ik_link_name = tipLink;
+  request->ik_request.avoid_collisions = true;
+  request->ik_request.pose_stamped.header.frame_id =
+    !mInternals->mFixedFrame.empty() ? mInternals->mFixedFrame : mInternals->KDLRootLink;
+  vtkSlicerToROS2(targetPose, request->ik_request.pose_stamped.pose, node);
+
+  const double ikSec = timeout > 0.0 ? timeout : 0.05;
+  request->ik_request.timeout.sec = static_cast<int32_t>(ikSec);
+  request->ik_request.timeout.nanosec =
+    static_cast<uint32_t>((ikSec - std::floor(ikSec)) * 1e9);
+
+  const auto jointNames = this->GetJoints();
+  if (!seedJointValues.empty() && seedJointValues.size() == jointNames.size()) {
+    request->ik_request.robot_state.joint_state.name = jointNames;
+    request->ik_request.robot_state.joint_state.position = seedJointValues;
+    request->ik_request.robot_state.is_diff = false;
+  } else {
+    request->ik_request.robot_state.is_diff = true;
+  }
+
+  auto future = client->async_send_request(request);
+  const auto deadline = std::chrono::steady_clock::now() +
+    std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+      std::chrono::duration<double>(std::max(ikSec * 4.0, 1.0)));
+  while (future.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {
+    rclcpp::spin_some(node);
+    if (std::chrono::steady_clock::now() > deadline) {
+      return {};
+    }
+  }
+
+  auto response = future.get();
+  if (!response || response->error_code.val != moveit_msgs::msg::MoveItErrorCodes::SUCCESS) {
+    return {};
+  }
+
+  const auto & solNames = response->solution.joint_state.name;
+  const auto & solPos = response->solution.joint_state.position;
+  if (jointNames.empty() || solNames.size() != solPos.size()) {
+    return solPos;
+  }
+
+  std::unordered_map<std::string, double> byName;
+  byName.reserve(solNames.size());
+  for (size_t i = 0; i < solNames.size(); ++i) {
+    byName[solNames[i]] = solPos[i];
+  }
+  std::vector<double> ordered;
+  ordered.reserve(jointNames.size());
+  for (const auto & jname : jointNames) {
+    auto it = byName.find(jname);
+    if (it == byName.end()) {
+      return solPos;
+    }
+    ordered.push_back(it->second);
+  }
+  return ordered;
 #endif
 }
 

@@ -69,7 +69,7 @@ class VTK_SLICER_ROS2_MODULE_LOGIC_EXPORT vtkSlicerROS2Logic:
   
 
  public:
-  static bool MoveItEnabled();
+  static bool MoveItLinked();
   static bool TurtlesimEnabled();
   static bool UseAment();
 

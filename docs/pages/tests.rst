@@ -40,6 +40,19 @@ You can run the tests interactively inside Slicer by opening the Python Console 
    tests = slicer.util.getModuleLogic('ROS2Tests')
    tests.run()
 
+.. note::
+
+   3D Slicer ignores testing modules (such as ``ROS2Tests``) by default unless
+   **Developer Mode** is enabled (**Edit → Application Settings → Developer →
+   Enable developer mode**, followed by restarting Slicer) or Slicer is
+   launched with ``--testing``. If Developer Mode is disabled, you can still
+   run the suite directly from the Python Console with:
+
+   .. code-block:: python
+
+      import ROS2Tests
+      ROS2Tests.ROS2TestsLogic().run()
+
 The tests intentionally attempt to perform commands that should fail, so you will see some warning and error messages displayed in the Slicer Python Console.
 
 Python helper regressions

@@ -11,11 +11,8 @@
 #ifndef __vtkSlicerROS2Config_h
 #define __vtkSlicerROS2Config_h
 
-#cmakedefine01 SlicerROS2_ENABLE_MOVEIT
+#cmakedefine01 SlicerROS2_LINK_MOVEIT
 #cmakedefine01 SlicerROS2_ENABLE_TURTLESIM
 #cmakedefine01 SlicerROS2_USE_AMENT
-
-// Backwards compatibility alias
-#define SLICER_ROS2_USE_MOVEIT SlicerROS2_ENABLE_MOVEIT
 
 #endif // __vtkSlicerROS2Config_h

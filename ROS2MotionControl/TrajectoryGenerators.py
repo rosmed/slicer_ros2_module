@@ -184,8 +184,13 @@ class MoveItTrajectoryGenerator(TrajectoryGeneratorBase):
         if not plan_group:
             print("MoveItTrajectoryGenerator: planning group name is empty")
 
-        traj = motion_control_node.PlanMoveItTrajectory(plan_group, goal_positions,
-                                                        vel_scaling, acc_scaling, planning_time)
+        if joint_names and hasattr(motion_control_node, "PlanMoveItTrajectoryWithJointNames"):
+            traj = motion_control_node.PlanMoveItTrajectoryWithJointNames(
+                plan_group, list(joint_names), goal_positions,
+                vel_scaling, acc_scaling, planning_time)
+        else:
+            traj = motion_control_node.PlanMoveItTrajectory(plan_group, goal_positions,
+                                                            vel_scaling, acc_scaling, planning_time)
         if traj is None:
             return None
 

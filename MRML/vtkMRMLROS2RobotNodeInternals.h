@@ -10,7 +10,7 @@
 #include <urdf/model.h>
 #endif
 
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
 // MoveIt kinematics and planning includes
 #include <moveit/robot_model_loader/robot_model_loader.hpp>
 #include <moveit/move_group_interface/move_group_interface.hpp>
@@ -52,14 +52,14 @@ class vtkMRMLROS2RobotNodeInternals
   std::string mParameterNodeName;
   std::string mParameterName;
 
-#if SlicerROS2_ENABLE_MOVEIT
+#if SlicerROS2_LINK_MOVEIT
   // Cached MoveIt objects for IK
   std::unique_ptr<robot_model_loader::RobotModelLoader> RobotModelLoaderPtr;
   std::shared_ptr<moveit::core::RobotModel> RobotModelPtr;
   const moveit::core::JointModelGroup* JointModelGroupPtr = nullptr;
   planning_scene_monitor::PlanningSceneMonitorPtr PlanningSceneMonitorPtr;
-  std::string IKGroupName;
 #endif
+  std::string IKGroupName;
 
   // KDL solvers
   std::unique_ptr<KDL::Chain> KDLChain;

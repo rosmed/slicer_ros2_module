@@ -125,9 +125,9 @@ void qSlicerROS2Module::stopTimer(void) // Shouldn't be on quit - look here: htt
 }
 
 //-----------------------------------------------------------------------------
-bool qSlicerROS2Module::MoveItEnabled()
+bool qSlicerROS2Module::MoveItLinked()
 {
-  return SlicerROS2_ENABLE_MOVEIT != 0;
+  return SlicerROS2_LINK_MOVEIT != 0;
 }
 
 //-----------------------------------------------------------------------------
