@@ -48,7 +48,9 @@ def run():
         # Repeated loads must not create duplicate rows.
         cart.load()
         slicer.app.processEvents()
-        assert len(widget.findChildren(qt.QLineEdit, "robotNameLineEdit")) == 4
+        # Older PythonQt versions do not recurse correctly when filtering by name.
+        assert len([edit for edit in widget.findChildren(qt.QLineEdit)
+                    if edit.objectName == "robotNameLineEdit"]) == 4
 
         # Removal from Python, including removal and replacement in one turn.
         node = cart.ros_node
