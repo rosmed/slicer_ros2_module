@@ -22,7 +22,7 @@ set(${KIT}_TARGET_LIBRARIES
   ${tf2_ros_LIBRARIES}
   ${tf2_msgs_LIBRARIES}
   ${tf2_LIBRARIES}
-  ${turtlesim_LIBRARIES}
+  ${${SlicerROS2_TURTLESIM_INTERFACES}_LIBRARIES}
   ${std_srvs_LIBRARIES}
   )
 #-----------------------------------------------------------------------------

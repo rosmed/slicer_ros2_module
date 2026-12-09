@@ -30,7 +30,7 @@ set(${KIT}_INCLUDE_DIRECTORIES
   )
 
 if (SlicerROS2_ENABLE_TURTLESIM)
-  list(APPEND ${KIT}_INCLUDE_DIRECTORIES ${turtlesim_INCLUDE_DIRS})
+  list(APPEND ${KIT}_INCLUDE_DIRECTORIES ${${SlicerROS2_TURTLESIM_INTERFACES}_INCLUDE_DIRS})
 endif()
 
 # include SlicerROS2 for code generation functions
@@ -60,7 +60,7 @@ set(SLICER_ROS2_SERVICE_CLIENTS
 )
 
 if (SlicerROS2_ENABLE_TURTLESIM)
-  list(APPEND SLICER_ROS2_SERVICE_CLIENTS "turtlesim/srv/Spawn")
+  list(APPEND SLICER_ROS2_SERVICE_CLIENTS "${SlicerROS2_TURTLESIM_INTERFACES}/srv/Spawn")
 endif()
 
 # Dependencies list

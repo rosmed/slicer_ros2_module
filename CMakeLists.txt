@@ -187,7 +187,16 @@ endif()
 option(SlicerROS2_ENABLE_TURTLESIM "Build TurtleSim demo support" ${_default_turtlesim})
 option(SlicerROS2_LINK_MOVEIT "Link directly against MoveIt C++ libraries (moveit_core, moveit_ros_planning, moveit_ros_planning_interface); when OFF, MoveIt is accessed over ROS 2 services/actions" ${_default_moveit})
 
-if (NOT SlicerROS2_ENABLE_TURTLESIM)
+if (SlicerROS2_ENABLE_TURTLESIM)
+  # Since Kilted, TurtleSim interfaces are provided separately from the node.
+  set(SlicerROS2_TURTLESIM_INTERFACES turtlesim)
+  find_package(turtlesim_msgs QUIET)
+  if(turtlesim_msgs_FOUND)
+    set(SlicerROS2_TURTLESIM_INTERFACES turtlesim_msgs)
+    list(REMOVE_ITEM SlicerROS2_ROS_DEPENDENCIES turtlesim)
+    list(APPEND SlicerROS2_ROS_DEPENDENCIES turtlesim_msgs)
+  endif()
+else()
   list(REMOVE_ITEM SlicerROS2_ROS_DEPENDENCIES
     turtlesim
   )
@@ -348,11 +357,14 @@ if(SlicerROS2_BUILD_SLICER_EXTENSION)
   return()
 endif()
 
-# Not sure how stable this code is.  Basically the CMake code for
-# Slicer sets a default Python interpreter so we need to revert to the
-# "default" one
+# Slicer uses its bundled Python for wrapping. Restore the ROS interpreter
+# for ament's package processing, including the target used by newer ament.
 set(Python3_EXECUTABLE ${ROS_Python3_EXECUTABLE} CACHE STRING "ROS Python" FORCE)
 set(PYTHON_EXECUTABLE ${ROS_Python3_EXECUTABLE} CACHE STRING "ROS Python" FORCE)
+if(TARGET Python3::Interpreter)
+  set_property(TARGET Python3::Interpreter PROPERTY
+    IMPORTED_LOCATION "${ROS_Python3_EXECUTABLE}")
+endif()
 
 # Slicer macro will change the project name to ROS2 and ament_package
 # will report this as an error
