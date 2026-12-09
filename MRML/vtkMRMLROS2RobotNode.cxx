@@ -3,6 +3,7 @@
 #include <vtkMRMLROS2RobotNodeInternals.h>
 
 #include <vtkEventBroker.h>
+#include <vtkMath.h>
 #include <vtkTransform.h>
 #include <vtkPointSet.h>
 #include <vtkSTLReader.h>
@@ -641,9 +642,9 @@ void vtkMRMLROS2RobotNode::SetupRobotVisualization(void)
       offsetTf->Translate(origin.position.x * 1000.0, origin.position.y * 1000.0, origin.position.z * 1000.0);
       double r, p, y;
       origin.rotation.getRPY(r, p, y);
-      offsetTf->RotateZ(y * (180.0/M_PI));
-      offsetTf->RotateY(p * (180.0/M_PI));
-      offsetTf->RotateX(r * (180.0/M_PI));
+      offsetTf->RotateZ(y * (180.0/vtkMath::Pi()));
+      offsetTf->RotateY(p * (180.0/vtkMath::Pi()));
+      offsetTf->RotateX(r * (180.0/vtkMath::Pi()));
 
       for (size_t partIndex = 0; partIndex < meshParts.size(); ++partIndex) {
         vtkNew<vtkTransformFilter> tf;
@@ -1101,8 +1102,8 @@ bool vtkMRMLROS2RobotNode::SetupKDLIKWithLimits(void)
           
           // Check if joint is continuous
           if (urdf_joint && urdf_joint->type == urdf::Joint::CONTINUOUS) {
-              mInternals->KDLJointMin(joint_idx) = -2 * M_PI; 
-              mInternals->KDLJointMax(joint_idx) = 2 * M_PI;
+              mInternals->KDLJointMin(joint_idx) = -2 * vtkMath::Pi(); 
+              mInternals->KDLJointMax(joint_idx) = 2 * vtkMath::Pi();
               vtkInfoMacro(<< "  Joint " << joint_name << " is CONTINUOUS. Setting wide limits [-2pi, 2pi].");
           } 
           else if (urdf_joint && urdf_joint->limits) {
@@ -1112,8 +1113,8 @@ bool vtkMRMLROS2RobotNode::SetupKDLIKWithLimits(void)
           } 
           else {
             // Default limits if not specified
-            mInternals->KDLJointMin(joint_idx) = -M_PI;
-            mInternals->KDLJointMax(joint_idx) = M_PI;
+            mInternals->KDLJointMin(joint_idx) = -vtkMath::Pi();
+            mInternals->KDLJointMax(joint_idx) = vtkMath::Pi();
           }
           joint_idx++;
         }

@@ -12,10 +12,6 @@ import subprocess
 import logging
 import sys
 import uuid
-try:
-    import psutil
-except:
-    slicer.util.pip_install('psutil')
 
 import warnings
 
